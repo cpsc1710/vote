@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vote: top 3 presentations</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--blue:#00356b;--ink:#1a1a1a;--muted:#5b6470;--line:#d9dee5;--bg:#fff;--pick:#e8f0fa}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+header{background:var(--blue);color:#fff;padding:22px 18px 18px}
+header h1{margin:0 0 4px;font-size:26px;line-height:1.15}
+header p{margin:0;opacity:.9}
+main{max-width:640px;margin:0 auto;padding:16px 16px 180px}
+label.own{display:block;font-weight:600;margin:6px 0 6px}
+select{width:100%;font:inherit;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.hint{color:var(--muted);font-size:14px;margin:6px 0 0}
+h2{font-size:14px;color:var(--muted);font-weight:600;margin:22px 0 8px}
+.proj{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;text-align:left;font:inherit;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 8px;cursor:pointer;color:inherit}
+.proj:focus-visible{outline:3px solid #6aa0d8;outline-offset:2px}
+.proj .badge{flex:none;width:34px;height:34px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-weight:700;font-size:14px;color:var(--muted)}
+.proj.on{background:var(--pick);border-color:var(--blue)}
+.proj.on .badge{background:var(--blue);border-color:var(--blue);color:#fff}
+.proj[disabled]{opacity:.45;cursor:not-allowed}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgba(0,0,0,.06)}
+.bar .in{max-width:640px;margin:0 auto}
+.slots{margin:0 0 10px;padding:0;list-style:none;font-size:14px}
+.slots li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slots b{display:inline-block;width:2.6em;color:var(--blue)}
+.slots .empty{color:var(--muted)}
+button.go{width:100%;min-height:48px;font:inherit;font-weight:700;font-size:17px;border:0;border-radius:10px;background:var(--blue);color:#fff;cursor:pointer}
+button.go[disabled]{background:#9aa7b6;cursor:not-allowed}
+.msg{font-size:14px;margin:8px 0 0;min-height:1em}
+.msg.err{color:#b00020}
+.done{text-align:center;padding:40px 8px}
+.done h2{font-size:24px;color:var(--ink);margin:0 0 8px}
+.done ol{text-align:left;display:inline-block;margin:12px 0 20px}
+.link{background:none;border:0;color:var(--blue);font:inherit;text-decoration:underline;cursor:pointer;min-height:44px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Vote for your top 3 presentations</h1>
+  <p>CPSC 1710 final projects. Tap three projects in order: 1st, 2nd, 3rd.</p>
+</header>
+<main id="main">
+  <div id="ballot">
+    <label class="own" for="own">Which project is yours?</label>
+    <select id="own"><option value="0">None / I'm not presenting</option></select>
+    <p class="hint">Your own project is greyed out below. Votes are anonymous.</p>
+    <div id="list"></div>
+  </div>
+  <div id="done" class="done" hidden>
+    <h2>Thanks, your vote is in.</h2>
+    <ol id="mine"></ol><br>
+    <button class="link" id="again" type="button">Change my vote</button>
+  </div>
+</main>
+<div class="bar" id="bar">
+  <div class="in">
+    <ul class="slots" id="slots"></ul>
+    <button class="go" id="go" type="button" disabled>Submit vote</button>
+    <p class="msg" id="msg" role="status"></p>
+  </div>
+</div>
+<script src="common.js"></script>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  };
+  let device = store.get("c1710-device");
+  if (!device) { device = Math.random().toString(36).slice(2) + Date.now().toString(36); store.set("c1710-device", device); }
+
+  const byId = new Map(PROJECTS.map(p => [p.id, p]));
+  let picks = [];
+  let own = 0;
+
+  $("own").insertAdjacentHTML("beforeend", PROJECTS.map(p => `<option value="${p.id}">${p.title}</option>`).join(""));
+
+  function renderList() {
+    let html = "", day = "";
+    for (const p of PROJECTS) {
+      if (p.day !== day) { day = p.day; html += `<h2>Presented ${day}</h2>`; }
+      const i = picks.indexOf(p.id);
+      html += `<button type="button" class="proj${i >= 0 ? " on" : ""}" data-id="${p.id}"${p.id === own ? " disabled" : ""} aria-pressed="${i >= 0}">
+        <span class="badge">${i >= 0 ? i + 1 : ""}</span><span>${p.title}</span></button>`;
+    }
+    $("list").innerHTML = html;
+    $("slots").innerHTML = ["1st", "2nd", "3rd"].map((r, i) =>
+      `<li><b>${r}</b>${picks[i] ? byId.get(picks[i]).title : '<span class="empty">tap a project</span>'}</li>`).join("");
+    $("go").disabled = picks.length !== 3;
+  }
+
+  $("list").addEventListener("click", e => {
+    const b = e.target.closest(".proj");
+    if (!b || b.disabled) return;
+    const id = +b.dataset.id, i = picks.indexOf(id);
+    if (i >= 0) picks.splice(i, 1);
+    else if (picks.length < 3) picks.push(id);
+    else { $("msg").textContent = "You already have three. Tap one to remove it."; return; }
+    $("msg").textContent = "";
+    renderList();
+  });
+
+  $("own").addEventListener("change", e => {
+    own = +e.target.value;
+    picks = picks.filter(id => id !== own);
+    renderList();
+  });
+
+  function showDone(r) {
+    $("mine").innerHTML = r.map(id => `<li>${byId.get(id).title}</li>`).join("");
+    $("ballot").hidden = true; $("bar").hidden = true; $("done").hidden = false;
+    window.scrollTo(0, 0);
+  }
+
+  $("go").addEventListener("click", async () => {
+    if (picks.length !== 3) return;
+    $("go").disabled = true; $("msg").className = "msg"; $("msg").textContent = "Sending…";
+    try {
+      const res = await fetch(NTFY, { method: "POST", body: JSON.stringify({ v: device, r: picks, own }) });
+      if (!res.ok) throw new Error(res.status);
+      store.set("c1710-voted", JSON.stringify({ r: picks, own }));
+      $("msg").textContent = "";
+      showDone(picks);
+    } catch (err) {
+      $("msg").className = "msg err";
+      $("msg").textContent = "That didn't go through. Check your connection and try again.";
+      $("go").disabled = false;
+    }
+  });
+
+  $("again").addEventListener("click", () => {
+    $("done").hidden = true; $("ballot").hidden = false; $("bar").hidden = false;
+    renderList();
+  });
+
+  try {
+    const prev = JSON.parse(store.get("c1710-voted") || "null");
+    if (prev && Array.isArray(prev.r)) {
+      picks = prev.r.filter(id => byId.has(id)); own = byId.has(prev.own) ? prev.own : 0;
+      $("own").value = String(own);
+      renderList(); showDone(picks);
+    } else renderList();
+  } catch { renderList(); }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vote board</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--blue:#00356b;--ink:#1a1a1a;--muted:#5b6470;--line:#d9dee5}
+*{box-sizing:border-box}
+body{margin:0;font:18px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:#fff}
+.top{background:var(--blue);color:#fff;padding:28px 5vw;display:flex;gap:40px;align-items:center;flex-wrap:wrap}
+.top h1{margin:0 0 10px;font-size:clamp(30px,4vw,52px);line-height:1.05}
+.top p{margin:0 0 6px;font-size:20px}
+.url{font-weight:700;word-break:break-all}
+#qr{background:#fff;padding:16px;border-radius:12px;flex:none}
+#qr img,#qr canvas{display:block;width:min(42vh,340px);height:auto}
+.count{font-size:clamp(40px,6vw,72px);font-weight:800;line-height:1;margin-top:18px}
+.count small{font-size:20px;font-weight:500;opacity:.85}
+main{padding:24px 5vw 48px;max-width:1100px}
+.ctl{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+button{font:inherit;font-weight:700;min-height:44px;padding:0 18px;border-radius:10px;border:2px solid var(--blue);background:#fff;color:var(--blue);cursor:pointer}
+button.primary{background:var(--blue);color:#fff}
+.note{color:var(--muted);font-size:15px}
+.row{display:grid;grid-template-columns:2.2em minmax(0,1fr) 5.5em;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.rank{font-weight:800;color:var(--blue);text-align:right}
+.name{font-weight:600}
+.track{height:10px;background:#eef1f5;border-radius:5px;margin-top:6px;overflow:hidden}
+.fill{height:100%;background:var(--blue);border-radius:5px}
+.pts{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pts small{display:block;color:var(--muted);font-size:13px}
+.err{color:#b00020}
+</style>
+</head>
+<body>
+<section class="top">
+  <div id="qr" aria-label="QR code for the ballot"></div>
+  <div>
+    <h1>Vote for your top 3 presentations</h1>
+    <p>Scan the code or go to</p>
+    <p class="url" id="url"></p>
+    <div class="count"><span id="n">–</span> <small>ballots in</small></div>
+  </div>
+</section>
+<main>
+  <div class="ctl">
+    <button class="primary" id="show" type="button">Show results</button>
+    <button id="copy" type="button" hidden>Copy results</button>
+    <span class="note" id="status">Updates every 10 seconds.</span>
+  </div>
+  <p class="note">Scoring: 1st choice = 3 points, 2nd = 2, 3rd = 1. One ballot per device (the latest counts); votes for one's own project are dropped.</p>
+  <div id="results" hidden></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="common.js"></script>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const ballotUrl = new URL("./", location.href).href;
+  $("url").textContent = ballotUrl.replace(/^https?:\/\//, "");
+  try { new QRCode($("qr"), { text: ballotUrl, width: 340, height: 340, correctLevel: QRCode.CorrectLevel.M }); }
+  catch { $("qr").textContent = "QR code could not load."; }
+
+  let last = null, shown = false;
+
+  function render() {
+    if (!last) return;
+    $("n").textContent = last.ballots;
+    const rows = PROJECTS.map(p => ({ p, ...last.score.get(p.id) }))
+      .sort((a, b) => b.pts - a.pts || b.first - a.first || b.named - a.named);
+    const max = Math.max(1, ...rows.map(r => r.pts));
+    let rank = 0, prev = null;
+    $("results").innerHTML = rows.map((r, i) => {
+      if (!prev || r.pts !== prev.pts || r.first !== prev.first) rank = i + 1;
+      prev = r;
+      return `<div class="row"><div class="rank">${rank}</div>
+        <div><div class="name">${r.p.title}</div><div class="track"><div class="fill" style="width:${(r.pts / max * 100).toFixed(1)}%"></div></div></div>
+        <div class="pts">${r.pts} pts<small>${r.first} first · ${r.named} total</small></div></div>`;
+    }).join("");
+    $("results").hidden = !shown; $("copy").hidden = !shown;
+  }
+
+  async function refresh() {
+    try {
+      last = await tally();
+      $("status").className = "note";
+      $("status").textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) + ". Refreshes every 10 seconds.";
+      render();
+    } catch {
+      $("status").className = "note err";
+      $("status").textContent = "Couldn't reach the vote store; retrying.";
+    }
+  }
+
+  $("show").addEventListener("click", () => {
+    shown = !shown;
+    $("show").textContent = shown ? "Hide results" : "Show results";
+    render();
+  });
+
+  $("copy").addEventListener("click", async () => {
+    if (!last) return;
+    const lines = PROJECTS.map(p => ({ p, ...last.score.get(p.id) }))
+      .sort((a, b) => b.pts - a.pts || b.first - a.first)
+      .map(r => `${r.p.title}\t${r.pts}\t${r.first}\t${r.named}`);
+    try {
+      await navigator.clipboard.writeText(`Project\tPoints\tFirst\tNamed\n${lines.join("\n")}\nBallots\t${last.ballots}`);
+      $("copy").textContent = "Copied";
+    } catch { $("copy").textContent = "Copy failed"; }
+    setTimeout(() => { $("copy").textContent = "Copy results"; }, 1500);
+  });
+
+  refresh();
+  setInterval(refresh, 10000);
+}
+</script>
+</body>
+</html>
